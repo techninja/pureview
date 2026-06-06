@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Screenshot Viewer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #222; }
+    body { display: flex; }
+    img { width: 100%; height: 100%; object-fit: contain; cursor: move; }
+    #fs-btn {
+      position: fixed; top: 12px; right: 12px; z-index: 10;
+      width: 44px; height: 44px; border: none; border-radius: 8px;
+      background: rgba(0,0,0,0.5); color: #fff; font-size: 22px;
+      cursor: pointer; opacity: 0.7; transition: opacity 0.3s;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #fs-btn:hover, #fs-btn:active { opacity: 1; }
+    #fs-btn.hidden { opacity: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <img id="screen">
+  <button id="fs-btn" title="Fullscreen">⛶</button>
+  <script>
+    const img = document.getElementById('screen');
+    let ws, dragging = false, startX, startY, lastDist = 0, lastCenterX = 0, lastCenterY = 0;
+    let zoom = parseFloat(localStorage.getItem('zoom')) || 1;
+    let cx = parseFloat(localStorage.getItem('cx')) || 2320;
+    let cy = parseFloat(localStorage.getItem('cy')) || 800;
+    let lastW = 0, lastH = 0;
+    let lastTap = 0;
+    let waitingForDimensions = false;
+    let connecting = false;
+
+    const sendState = () => {
+      if (ws?.readyState !== 1) return;
+      ws.send(JSON.stringify({ cx, cy, zoom }));
+    };
+
+    const sendDimensions = () => {
+      if (ws?.readyState !== 1) return;
+      waitingForDimensions = true;
+      ws.send(JSON.stringify({ w: window.innerWidth, h: window.innerHeight }));
+    };
+
+    const saveState = () => {
+      localStorage.setItem('zoom', zoom);
+      localStorage.setItem('cx', cx);
+      localStorage.setItem('cy', cy);
+    };
+
+    const connect = () => {
+      if (connecting) return;
+      connecting = true;
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+      ws.onopen = () => {
+        connecting = false;
+        sendDimensions();
+        sendState();
+      };
+      ws.onmessage = (e) => {
+        if (typeof e.data === 'string') {
+          if (e.data === 'ack') waitingForDimensions = false;
+        } else if (!waitingForDimensions) {
+          img.src = URL.createObjectURL(e.data);
+        }
+      };
+      ws.onerror = () => { connecting = false; ws.close(); };
+      ws.onclose = () => { connecting = false; setTimeout(connect, 1000); };
+    };
+
+    connect();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && ws?.readyState !== 1) location.reload();
+    });
+    window.addEventListener('online', () => {
+      if (ws?.readyState !== 1) location.reload();
+    });
+    window.onresize = sendDimensions;
+
+    window.onwheel = (e) => {
+      e.preventDefault();
+      zoom *= e.deltaY > 0 ? 1.1 : 0.9;
+      zoom = Math.max(0.5, Math.min(4, zoom));
+      sendState();
+      saveState();
+    };
+
+    img.onmousedown = (e) => {
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      e.preventDefault();
+    };
+
+    img.ontouchstart = (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        lastDist = Math.sqrt(dx * dx + dy * dy);
+        lastCenterX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        lastCenterY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      } else {
+        const now = Date.now();
+        if (now - lastTap < 300) {
+          const x = Math.round(cx + (e.touches[0].clientX - window.innerWidth / 2) * zoom);
+          const y = Math.round(cy + (e.touches[0].clientY - window.innerHeight / 2) * zoom);
+          if (ws?.readyState === 1) ws.send(JSON.stringify({ click: { x, y } }));
+          lastTap = 0;
+          return;
+        }
+        lastTap = now;
+        dragging = true;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+      }
+      e.preventDefault();
+    };
+
+    document.onmousemove = (e) => {
+      if (!dragging || ws?.readyState !== 1) return;
+      cx -= (e.clientX - startX) * zoom;
+      cy -= (e.clientY - startY) * zoom;
+      startX = e.clientX;
+      startY = e.clientY;
+      sendState();
+      saveState();
+    };
+
+    document.ontouchmove = (e) => {
+      if (ws?.readyState !== 1) return;
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        
+        cx -= (centerX - lastCenterX) * zoom;
+        cy -= (centerY - lastCenterY) * zoom;
+        
+        const oldZoom = zoom;
+        zoom *= lastDist / dist;
+        zoom = Math.max(0.5, Math.min(4, zoom));
+        
+        cx -= (centerX - window.innerWidth / 2) * (zoom - oldZoom);
+        cy -= (centerY - window.innerHeight / 2) * (zoom - oldZoom);
+        
+        sendState();
+        saveState();
+        
+        lastDist = dist;
+        lastCenterX = centerX;
+        lastCenterY = centerY;
+      } else if (dragging) {
+        cx -= (e.touches[0].clientX - startX) * zoom;
+        cy -= (e.touches[0].clientY - startY) * zoom;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        sendState();
+        saveState();
+      }
+    };
+
+    document.onmouseup = document.ontouchend = () => {
+      dragging = false;
+      lastDist = 0;
+    };
+
+    // Fullscreen + Wake Lock
+    const fsBtn = document.getElementById('fs-btn');
+    let wakeLock = null;
+    let hideTimer;
+
+    const acquireWakeLock = async () => {
+      try { wakeLock = await navigator.wakeLock.request('screen'); }
+      catch (e) { console.log('Wake Lock not supported'); }
+    };
+
+    const releaseWakeLock = async () => {
+      if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    };
+
+    const updateFsBtn = () => {
+      fsBtn.textContent = document.fullscreenElement ? '\u2716' : '\u26F6';
+    };
+
+    const autoHideBtn = () => {
+      clearTimeout(hideTimer);
+      fsBtn.classList.remove('hidden');
+      hideTimer = setTimeout(() => fsBtn.classList.add('hidden'), 3000);
+    };
+
+    fsBtn.onclick = async () => {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', () => {
+      updateFsBtn();
+      if (document.fullscreenElement) { acquireWakeLock(); autoHideBtn(); }
+      else { releaseWakeLock(); clearTimeout(hideTimer); fsBtn.classList.remove('hidden'); }
+    });
+
+    document.addEventListener('touchstart', autoHideBtn, { passive: true });
+    document.addEventListener('mousemove', autoHideBtn);
+  </script>
+</body>
+</html>
