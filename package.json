@@ -1,7 +1,13 @@
 {
-  "name": "simple-screenshot",
+  "name": "pureview",
   "version": "1.0.0",
+  "description": "Simple screenshot server and browser viewer for your local network",
   "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
   "dependencies": {
     "canvas": "^3.2.1",
     "dotenv": "^16.4.7",
@@ -9,12 +15,6 @@
     "sharp": "^0.34.5",
     "ws": "^8.19.0"
   },
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "start": "node index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "author": "",
-  "license": "ISC"
+  "author": "techninja",
+  "license": "MIT"
 }
